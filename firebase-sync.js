@@ -1,3 +1,4 @@
+import { buildOSSnapshot } from './os-estimate-snapshot.js';
 // Shared jobs are opt-in. Existing local drafts, saved jobs and pricing stay intact.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js';
@@ -57,7 +58,18 @@ el('cloud-save').onclick = async () => {
   if (!saveJob(true)) return;
   const user = auth.currentUser, token = generation;
   let record = JSON.parse(JSON.stringify(d));
+  // Refresh a sample-only OS snapshot on each owner shared save. Do not carry
+  // an older snapshot forward after editing; inspections cannot write pricing.
+  delete record.osEstimateSnapshot;
   if (!pricingManager) record = inspectionOnly(record);
+  let snapshotWarning = false;
+  if (pricingManager) {
+    try {
+      const computed = calc();
+      const snapshot = buildOSSnapshot(record, computed, profitSnapshot(computed));
+      if (snapshot) record.osEstimateSnapshot = snapshot;
+    } catch { snapshotWarning = true; }
+  }
   const payload = JSON.stringify(record);
   if (new TextEncoder().encode(payload).length > 900000) return status('This job is too large to share with its photos. Export a JSON backup; the local job is saved.');
   const key = user.uid+':'+record.jobId;
@@ -77,7 +89,7 @@ el('cloud-save').onclick = async () => {
       transaction.set(ref, { payload, revision: next, updatedBy: user.uid, updatedAt: serverTimestamp() });
       return next;
     });
-    if (generation === token) { versions.set(key, revision); status('Shared job saved. Your team can now open it.'); }
+    if (generation === token) { versions.set(key, revision); status(snapshotWarning ? 'Shared job saved. OS sample snapshot was not generated; review the totals.' : 'Shared job saved. Your team can now open it.'); }
   } catch (error) { if (generation === token) status(problem(error)); }
   finally { busy = false; el('cloud-save').disabled = false; el('cloud-out').disabled = false; }
 };
